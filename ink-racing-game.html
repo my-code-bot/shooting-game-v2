@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>水墨风赛车游戏</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background-color: #2a2a2a;
+            font-family: 'Microsoft YaHei', 'SimHei', sans-serif;
+        }
+        #gameContainer {
+            position: relative;
+            width: 1000px;
+            height: 700px;
+            background-color: #f5f0e8;
+            box-shadow: 0 0 30px rgba(0,0,0,0.5);
+            border-radius: 5px;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        #uiPanel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #333;
+            font-size: 14px;
+            z-index: 10;
+        }
+        .ui-item {
+            margin-bottom: 15px;
+            font-weight: bold;
+        }
+        .label {
+            color: #666;
+            font-size: 12px;
+        }
+        .value {
+            color: #000;
+            font-size: 18px;
+            margin-top: 3px;
+        }
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            color: #666;
+            font-size: 12px;
+            z-index: 10;
+        }
+        .control-item {
+            margin-bottom: 5px;
+            line-height: 1.5;
+        }
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(245, 240, 232, 0.95);
+            padding: 40px;
+            border-radius: 10px;
+            text-align: center;
+            z-index: 20;
+            display: none;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+        }
+        #gameOver h1 {
+            font-size: 36px;
+            color: #333;
+            margin-bottom: 20px;
+        }
+        #gameOver p {
+            font-size: 18px;
+            color: #666;
+            margin-bottom: 10px;
+        }
+        #gameOver button {
+            margin-top: 20px;
+            padding: 10px 30px;
+            font-size: 16px;
+            background-color: #333;
+            color: #f5f0e8;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-family: 'Microsoft YaHei', sans-serif;
+        }
+        #gameOver button:hover {
+            background-color: #555;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+        <div id="uiPanel">
+            <div class="ui-item">
+                <div class="label">速度</div>
+                <div class="value" id="speedDisplay">0 km/h</div>
+            </div>
+            <div class="ui-item">
+                <div class="label">计时</div>
+                <div class="value" id="timeDisplay">00:00.00</div>
+            </div>
+            <div class="ui-item">
+                <div class="label">圈数</div>
+                <div class="value" id="lapDisplay">0/3</div>
+            </div>
+        </div>
+        <div id="controls">
+            <div class="control-item">↑ 加速 | ↓ 减速</div>
+            <div class="control-item">← → 转向 | 空格 重置</div>
+        </div>
+        <div id="gameOver">
+            <h1>完成！</h1>
+            <p id="finalTime"></p>
+            <button onclick="location.reload()">重新开始</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // 设置画布尺寸
+        canvas.width = 1000;
+        canvas.height = 700;
+
+        // ==================== 游戏状态 ====================
+        const gameState = {
+            running: true,
+            startTime: Date.now(),
+            currentLap: 0,
+            totalLaps: 3,
+            completed: false
+        };
+
+        // ==================== 赛车对象 ====================
+        const car = {
+            x: 500,
+            y: 550,
+            vx: 0,
+            vy: 0,
+            angle: 0,
+            speed: 0,
+            acceleration: 0.15,
+            friction: 0.92,
+            maxSpeed: 8,
+            rotationSpeed: 0.08,
+            width: 20,
+            height: 30,
+            lastLapProgress: 0,
+            lapProgress: 0,
+            checkpointsPassed: 0
+        };
+
+        // ==================== 赛道数据 ====================
+        const trackData = {
+            // 赛道中心线的航点（闭合环形）
+            waypoints: [
+                { x: 500, y: 200 },
+                { x: 650, y: 150 },
+                { x: 750, y: 200 },
+                { x: 800, y: 350 },
+                { x: 750, y: 500 },
+                { x: 500, y: 580 },
+                { x: 250, y: 500 },
+                { x: 200, y: 350 },
+                { x: 250, y: 200 },
+                { x: 500, y: 200 }
+            ],
+            width: 120
+        };
+
+        // ==================== 输入处理 ====================
+        const input = {
+            up: false,
+            down: false,
+            left: false,
+            right: false
+        };
+
+        window.addEventListener('keydown', (e) => {
+            switch(e.key) {
+                case 'ArrowUp': input.up = true; e.preventDefault(); break;
+                case 'ArrowDown': input.down = true; e.preventDefault(); break;
+                case 'ArrowLeft': input.left = true; e.preventDefault(); break;
+                case 'ArrowRight': input.right = true; e.preventDefault(); break;
+                case ' ': resetGame(); e.preventDefault(); break;
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            switch(e.key) {
+                case 'ArrowUp': input.up = false; break;
+                case 'ArrowDown': input.down = false; break;
+                case 'ArrowLeft': input.left = false; break;
+                case 'ArrowRight': input.right = false; break;
+            }
+        });
+
+        // ==================== 辅助函数 ====================
+        function getDistance(x1, y1, x2, y2) {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            return Math.sqrt(dx * dx + dy * dy);
+        }
+
+        function getAngle(x1, y1, x2, y2) {
+            return Math.atan2(y2 - y1, x2 - x1);
+        }
+
+        function normalizeAngle(angle) {
+            while (angle > Math.PI) angle -= 2 * Math.PI;
+            while (angle < -Math.PI) angle += 2 * Math.PI;
+            return angle;
+        }
+
+        // ==================== 赛道检测 ====================
+        function getTrackPosition(x, y) {
+            let minDist = Infinity;
+            let closestSegment = 0;
+            let closestPoint = null;
+            let closestDist = Infinity;
+
+            const waypoints = trackData.waypoints;
+            
+            for (let i = 0; i < waypoints.length - 1; i++) {
+                const p1 = waypoints[i];
+                const p2 = waypoints[i + 1];
+                
+                // 找到离点(x,y)最近的线段上的点
+                const dx = p2.x - p1.x;
+                const dy = p2.y - p1.y;
+                const lenSq = dx * dx + dy * dy;
+                
+                let t = ((x - p1.x) * dx + (y - p1.y) * dy) / lenSq;
+                t = Math.max(0, Math.min(1, t));
+                
+                const px = p1.x + t * dx;
+                const py = p1.y + t * dy;
+                const dist = getDistance(x, y, px, py);
+                
+                if (dist < closestDist) {
+                    closestDist = dist;
+                    closestSegment = i;
+                    closestPoint = { x: px, y: py };
+                }
+            }
+
+            return {
+                segment: closestSegment,
+                point: closestPoint,
+                distance: closestDist,
+                progress: closestSegment + (closestDist > 0 ? 0.5 : 0)
+            };
+        }
+
+        // ==================== 物理更新 ====================
+        function updateCar() {
+            // 加速/减速
+            if (input.up) {
+                car.acceleration = 0.15;
+                car.speed = Math.min(car.speed + car.acceleration, car.maxSpeed);
+            } else if (input.down) {
+                car.speed = Math.max(car.speed - 0.25, -car.maxSpeed * 0.5);
+            } else {
+                car.speed *= car.friction;
+                if (Math.abs(car.speed) < 0.05) car.speed = 0;
+            }
+
+            // 转向
+            if (input.left) {
+                car.angle += car.rotationSpeed * (Math.abs(car.speed) / car.maxSpeed);
+            }
+            if (input.right) {
+                car.angle -= car.rotationSpeed * (Math.abs(car.speed) / car.maxSpeed);
+            }
+
+            // 运动
+            car.x += Math.cos(car.angle) * car.speed;
+            car.y += Math.sin(car.angle) * car.speed;
+
+            // 赛道碰撞
+            const trackPos = getTrackPosition(car.x, car.y);
+            if (trackPos.distance > trackData.width / 2) {
+                // 碰撞 - 减速
+                car.speed *= 0.7;
+                // 推回赛道
+                const pushAngle = getAngle(trackPos.point.x, trackPos.point.y, car.x, car.y);
+                const pushDist = trackData.width / 2 - trackPos.distance + 5;
+                car.x += Math.cos(pushAngle) * pushDist;
+                car.y += Math.sin(pushAngle) * pushDist;
+            }
+
+            // 圈数检测
+            car.lapProgress = trackPos.progress;
+            if (car.lapProgress < 2 && car.lastLapProgress > trackData.waypoints.length - 3) {
+                car.currentLap++;
+                if (car.currentLap >= gameState.totalLaps && !gameState.completed) {
+                    gameState.completed = true;
+                    gameState.running = false;
+                }
+            }
+            car.lastLapProgress = car.lapProgress;
+        }
+
+        // ==================== 渲染函数 ====================
+        function drawBackground() {
+            // 米白底色
+            ctx.fillStyle = '#f5f0e8';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 水墨山峦远景
+            ctx.globalAlpha = 0.15;
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, 100);
+            ctx.quadraticCurveTo(150, 50, 300, 100);
+            ctx.quadraticCurveTo(400, 150, 500, 80);
+            ctx.quadraticCurveTo(600, 30, 750, 120);
+            ctx.quadraticCurveTo(850, 150, 1000, 100);
+            ctx.lineTo(1000, 0);
+            ctx.lineTo(0, 0);
+            ctx.closePath();
+            ctx.fill();
+
+            // 另一层山景
+            ctx.globalAlpha = 0.08;
+            ctx.beginPath();
+            ctx.moveTo(0, 140);
+            ctx.quadraticCurveTo(250, 80, 500, 120);
+            ctx.quadraticCurveTo(750, 160, 1000, 130);
+            ctx.lineTo(1000, 0);
+            ctx.lineTo(0, 0);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.globalAlpha = 1;
+        }
+
+        function drawTrack() {
+            const waypoints = trackData.waypoints;
+            const width = trackData.width;
+
+            // 绘制赛道（内外边线）
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            // 外边线
+            ctx.beginPath();
+            for (let i = 0; i < waypoints.length; i++) {
+                const p1 = waypoints[i];
+                const p2 = waypoints[(i + 1) % waypoints.length];
+                const dx = p2.x - p1.x;
+                const dy = p2.y - p1.y;
+                const len = Math.sqrt(dx * dx + dy * dy);
+                const nx = -dy / len * (width / 2);
+                const ny = dx / len * (width / 2);
+
+                if (i === 0) {
+                    ctx.moveTo(p1.x + nx, p1.y + ny);
+                } else {
+                    ctx.lineTo(p1.x + nx, p1.y + ny);
+                }
+            }
+            ctx.closePath();
+            ctx.stroke();
+
+            // 内边线
+            ctx.beginPath();
+            for (let i = 0; i < waypoints.length; i++) {
+                const p1 = waypoints[i];
+                const p2 = waypoints[(i + 1) % waypoints.length];
+                const dx = p2.x - p1.x;
+                const dy = p2.y - p1.y;
+                const len = Math.sqrt(dx * dx + dy * dy);
+                const nx = dy / len * (width / 2);
+                const ny = -dx / len * (width / 2);
+
+                if (i === 0) {
+                    ctx.moveTo(p1.x + nx, p1.y + ny);
+                } else {
+                    ctx.lineTo(p1.x + nx, p1.y + ny);
+                }
+            }
+            ctx.closePath();
+            ctx.stroke();
+
+            // 车道线（虚线）
+            ctx.strokeStyle = 'rgba(51, 51, 51, 0.4)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            for (let i = 0; i < waypoints.length; i++) {
+                const p = waypoints[i];
+                if (i === 0) {
+                    ctx.moveTo(p.x, p.y);
+                } else {
+                    ctx.lineTo(p.x, p.y);
+                }
+            }
+            ctx.closePath();
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+
+        function drawCar() {
+            ctx.save();
+            ctx.translate(car.x, car.y);
+            ctx.rotate(car.angle);
+
+            // 赛车主体（水墨风）
+            ctx.fillStyle = '#333';
+            ctx.fillRect(-car.width / 2, -car.height / 2, car.width, car.height);
+
+            // 赛车轮廓
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(-car.width / 2, -car.height / 2, car.width, car.height);
+
+            // 车头方向指示
+            ctx.fillStyle = '#666';
+            ctx.fillRect(-car.width / 2 + 2, -car.height / 2 - 4, car.width - 4, 4);
+
+            // 车轮
+            ctx.fillStyle = '#222';
+            ctx.fillRect(-car.width / 2 - 3, -car.height / 2 + 5, 3, 6);
+            ctx.fillRect(car.width / 2, -car.height / 2 + 5, 3, 6);
+            ctx.fillRect(-car.width / 2 - 3, car.height / 2 - 11, 3, 6);
+            ctx.fillRect(car.width / 2, car.height / 2 - 11, 3, 6);
+
+            ctx.restore();
+        }
+
+        function drawUI() {
+            // 更新速度
+            const speedKmh = Math.round(car.speed * 10);
+            document.getElementById('speedDisplay').textContent = speedKmh + ' km/h';
+
+            // 更新时间
+            const elapsed = (Date.now() - gameState.startTime) / 1000;
+            const minutes = Math.floor(elapsed / 60);
+            const seconds = (elapsed % 60).toFixed(2);
+            document.getElementById('timeDisplay').textContent = 
+                `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(5, '0')}`;
+
+            // 更新圈数
+            document.getElementById('lapDisplay').textContent = 
+                `${car.currentLap}/${gameState.totalLaps}`;
+        }
+
+        function drawSpeedometer() {
+            // 速度表示（可视化）
+            const speedPercent = car.speed / car.maxSpeed;
+            ctx.save();
+            ctx.fillStyle = 'rgba(51, 51, 51, 0.1)';
+            ctx.fillRect(canvas.width - 120, canvas.height - 40, 100, 30);
+            
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(canvas.width - 120, canvas.height - 40, 100, 30);
+            
+            ctx.fillStyle = '#333';
+            ctx.fillRect(canvas.width - 118, canvas.height - 38, Math.abs(speedPercent) * 96, 26);
+            ctx.restore();
+        }
+
+        function showGameOver() {
+            const elapsed = (Date.now() - gameState.startTime) / 1000;
+            const minutes = Math.floor(elapsed / 60);
+            const seconds = (elapsed % 60).toFixed(2);
+            const timeStr = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(5, '0')}`;
+            
+            document.getElementById('finalTime').textContent = `用时: ${timeStr}`;
+            document.getElementById('gameOver').style.display = 'block';
+        }
+
+        function resetGame() {
+            car.x = 500;
+            car.y = 550;
+            car.vx = 0;
+            car.vy = 0;
+            car.angle = 0;
+            car.speed = 0;
+            car.currentLap = 0;
+            car.lastLapProgress = 0;
+            car.lapProgress = 0;
+            gameState.running = true;
+            gameState.completed = false;
+            gameState.startTime = Date.now();
+            document.getElementById('gameOver').style.display = 'none';
+        }
+
+        // ==================== 主游戏循环 ====================
+        function gameLoop() {
+            // 背景绘制
+            drawBackground();
+            
+            // 赛道绘制
+            drawTrack();
+
+            // 游戏逻辑更新
+            if (gameState.running) {
+                updateCar();
+            }
+
+            // 赛车绘制
+            drawCar();
+
+            // UI 绘制
+            drawUI();
+            drawSpeedometer();
+
+            // 游戏结束检测
+            if (gameState.completed) {
+                showGameOver();
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // 启动游戏
+        gameLoop();
+    </script>
+</body>
+</html>
